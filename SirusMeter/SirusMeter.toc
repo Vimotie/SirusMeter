@@ -1,0 +1,25 @@
+## Interface: 30300
+## Title: Sirus Meter
+## Title-ruRU: Sirus Meter — счётчик урона и лечения
+## Notes: Minimalist damage / healing meter for Sirus (WotLK 3.3.5a). Functionality modelled after Details!
+## Notes-ruRU: Минималистичный счётчик урона, лечения и прочего для Sirus. Функционал по образцу Details!
+## Author: MomoTi
+## Version: 1.0.0
+## SavedVariables: SirusMeterDB
+## X-Category: Combat
+## X-Sirus-Update: https://github.com/Vimotie/SirusMeter/tree/main/SirusMeter
+
+Locale.lua
+Data.lua
+Core.lua
+Modes.lua
+UI.lua
+Breakdown.lua
+Graph.lua
+DetailStats.lua
+Compare.lua
+Custom.lua
+UserModes.lua
+Presets.lua
+Options.lua
+Main.lua
