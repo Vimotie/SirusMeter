@@ -31,7 +31,7 @@
 </table>
 
 
-Установка:
+# Установка:
 
 1. Скачайте zip архив тут https://github.com/Vimotie/SirusMeter/releases
 2. Перетащите папку (SirusMeter) из zip архива в папку ...\World of Warcraft Sirus\Interface\AddOns
@@ -41,5 +41,5 @@
 
 
 
-Обратная связь:
+# Обратная связь:
 Если будут пожелания или заметите баги, пишите в [дискорд](https://discord.gg/F2duDWVRtc) или [телеграм](https://t.me/winilllko)
