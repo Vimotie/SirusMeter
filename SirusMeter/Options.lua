@@ -86,7 +86,6 @@ local function Build()
 	AddSlider(y, "fontSize", L.opt_font, 8, 18, 1);                 y = y - 38
 	AddSlider(y, "bgAlpha", L.opt_bgalpha, 0, 1, 0.05, "%.2f");     y = y - 38
 	AddSlider(y, "scale", L.opt_scale, 0.6, 1.6, 0.05, "%.2f");     y = y - 38
-	AddSlider(y, "maxSegments", L.opt_segments, 1, 25, 1);          y = y - 40
 	y = y - AddCheck(y, "classColors", L.opt_classcol)
 	y = y - AddCheck(y, "showIcons", L.opt_icons)
 	y = y - AddCheck(y, "outline", L.opt_outline)
@@ -96,7 +95,6 @@ local function Build()
 	y = y - AddCheck(y, "mergePets", L.opt_pets)
 	y = y - AddCheck(y, "effectiveTime", L.opt_effective)
 	y = y - AddCheck(y, "absorbsAsHealing", L.opt_absorbs)
-	y = y - AddCheck(y, "saveHistory", L.opt_savehist)
 	y = y - AddCheck(y, "hideOutOfCombat", L.opt_hideooc, function() SM:ApplyHideOOC() end)
 	y = y - AddCheck(y, "fadeOOC", L.opt_fade)
 	y = y - AddCheck(y, "askResetInstance", L.opt_askreset)

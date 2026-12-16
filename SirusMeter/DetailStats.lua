@@ -407,6 +407,7 @@ local function GetIcon(ch, i)   -- блок ротации: иконка + по�
 		b:SetScript("OnEnter", function(self)
 			GameTooltip:SetOwner(self, "ANCHOR_TOP")
 			GameTooltip:SetText(self.name or "?", 1, 1, 1)
+			GameTooltip:AddDoubleLine(L.ds_cast_target, self.target or "—", 1, 0.82, 0, 1, 1, 1)
 			GameTooltip:AddDoubleLine(L.ds_cast_start, Clock(self.t or 0), 1, 0.82, 0, 1, 1, 1)
 			if (self.dur or 0) > 0 then GameTooltip:AddDoubleLine(L.ds_cast_dur, format("%.1f %s", self.dur, L.ds_sec), 1, 0.82, 0, 1, 1, 1) end
 			GameTooltip:AddLine(L["ds_cast_k" .. (self.kind or 0)] or "", 0.7, 0.8, 1)
@@ -526,6 +527,7 @@ local function DrawChart(ch, seg, key, kind, color, rot)
 					b.tex:SetTexture(SpellIcon(id, nm))
 					b.name = nm or ((id and id ~= 0 and (GetSpellInfo(id))) or L.melee)
 					b.t, b.dur, b.kind = t, d, k
+					b.target = log.tg and log.tg[i] or nil
 					local col = KIND_COLOR[k] or KIND_COLOR[0]
 					b.bg:SetTexture(col[1], col[2], col[3], col[4])
 					b.txt:SetText(bw > 90 and b.name or "")
@@ -591,7 +593,7 @@ local function SetupChartInput(ch)
 			self.view = { nt0, nt0 + self.drag.span }
 			ChartRedraw(self)
 		end
-		if self:IsMouseOver() and self.vals and not self.drag then
+		if self.area:IsMouseOver() and self.vals and not self.drag then
 			local f = CursorFrac(self)
 			if f and f >= 0 and f <= 1 then
 				local b = max(1, min(BINS, floor(f * BINS) + 1))
@@ -614,6 +616,7 @@ local function SetupChartInput(ch)
 			end
 		else
 			self.cursor:Hide()
+			if not self.drag and GameTooltip:IsShown() and GameTooltip:GetOwner() == self.area then GameTooltip:Hide() end
 		end
 	end)
 	ch:SetScript("OnLeave", function(self) self.cursor:Hide(); self.drag = nil; GameTooltip:Hide() end)
@@ -633,6 +636,7 @@ local function CurSeg()
 	if ds.seg and SegExists(ds.seg) then return ds.seg end
 	ds.seg = nil
 	if ds.window and ds.window.GetView then return ds.window:GetView() end
+	if SM.cleared and not SM.current then return SM.overall end
 	return SM.current or SM.history[1] or SM.overall
 end
 
@@ -1329,16 +1333,19 @@ function SM:RefreshDetail(force)
 end
 
 local function SegmentMenu(anchor)
-	local items = { { text = L.ds_seg, header = true } }
+	local items = { { text = L.menu_lastfights, header = true } }
 	local cur = CurSeg()
 	local function add(seg)
 		items[#items + 1] = { text = SM:SegmentName(seg), checked = (seg == cur), func = function()
 			ds.seg = seg; ds.cChar.view = nil; ds.cGroup.view = nil; SM:RefreshDetail(true)
 		end }
 	end
-	if SM.current then add(SM.current) end
-	add(SM.overall)
-	for _, h in ipairs(SM.history) do add(h) end
+	local n = 0
+	if SM.current then add(SM.current); n = n + 1 end
+	for _, h in ipairs(SM.history) do
+		if n >= SM.MAX_FIGHTS then break end
+		add(h); n = n + 1
+	end
 	SM:ShowMenu(anchor, items)
 end
 

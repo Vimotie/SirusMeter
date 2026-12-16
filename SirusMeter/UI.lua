@@ -330,6 +330,7 @@ end
 function Window:GetView()
 	if self.viewSeg then return self.viewSeg end
 	if self.cfg.view == "overall" then return SM.overall end
+	if SM.cleared and not SM.current then return SM.overall end
 	return SM.current or SM.history[1] or SM.overall
 end
 
@@ -449,13 +450,21 @@ function Window:SegmentItems()
 	local view = w:GetView()
 	local items = { { text = L.menu_back, nav = true, func = function()
 		SM:ShowMenu(w.frame.btnMode, nil, function() return w:MainMenuItems() end)
-	end }, { text = L.menu_fight, header = true } }
-	items[#items + 1] = { text = L.seg_current, checked = (w.cfg.view ~= "overall" and not w.viewSeg), func = function() w:SetView("current") end }
-	items[#items + 1] = { text = L.seg_overall, checked = (view == SM.overall), func = function() w:SetView("overall") end }
-	for _, h in ipairs(SM.history) do
-		local label = format("#%d %s (%s)", h.number or 0, SM:SegmentName(h), SM.Time(h.duration))
-		items[#items + 1] = { text = label, checked = (w.viewSeg == h), func = function() w:SetView(h) end }
+	end }, { text = L.menu_lastfights, header = true } }
+	local function label(h)
+		return format("#%d %s (%s)", h.number or 0, SM:SegmentName(h), SM.Time(SM:SegDuration(h)))
 	end
+	local n = 0
+	if SM.current then
+		n = n + 1
+		items[#items + 1] = { text = label(SM.current), checked = (view == SM.current), func = function() w:SetView("current") end }
+	end
+	for _, h in ipairs(SM.history) do
+		if n >= SM.MAX_FIGHTS then break end
+		n = n + 1
+		items[#items + 1] = { text = label(h), checked = (view == h), func = function() w:SetView(h) end }
+	end
+	if n == 0 then items[#items + 1] = { text = L.menu_nofights, header = true } end
 	return items
 end
 

@@ -108,6 +108,8 @@ local POWER_KEY = { [0] = "mana", [1] = "rage", [3] = "energy", [6] = "runic" }
 -- Сегменты и акторы
 -- ---------------------------------------------------------------------
 SM.history = {}
+SM.MAX_FIGHTS = 15          -- сколько последних боёв хранится всегда
+SM.cleared = false          -- после сброса окна показывают пустые данные, пока не начнётся бой
 SM.fightCount = 0
 SM.inCombat = false
 SM.recent = {}
@@ -171,20 +173,27 @@ local function AddEvent(seg, ty, key, name, class, text)
 	seg.events[#seg.events + 1] = { t = GetTime() - seg.start, ty = ty, key = key, name = name, class = class, text = text }
 end
 
+-- история боёв (последние MAX_FIGHTS, вместе с текущим)
+function SM:TrimHistory()
+	local limit = self.MAX_FIGHTS - (self.current and 1 or 0)
+	while #self.history > limit do tremove(self.history) end
+end
+
+-- Сброс очищает только «Общие данные» и вид текущего боя; история боёв остаётся.
 function SM:ResetAll()
 	self.overall = NewSegment(L.seg_overall, true)
-	wipe(self.history)
 	wipe(self.recent)
-	self.fightCount = 0
 	if self.inCombat then
 		self.current = NewSegment("", false)
 		self.current.live = true
-		self.fightCount = 1
-		self.current.number = 1
+		self.current.number = self.fightCount
 		self:SeedAuras()
 	else
+		if self.current then tinsert(self.history, 1, self.current) end
 		self.current = nil
+		self.cleared = true
 	end
+	self:TrimHistory()
 	if self.ValidateViews then self:ValidateViews() end
 	if self.RefreshAll then self:RefreshAll(true) end
 end
@@ -353,7 +362,7 @@ function SM:AddDamage(key, name, class, petName, dstName, spellId, spellName, sc
 	if spellId == 0 and not petName and not enemy and key == playerGUID then
 		if not self.lastAuto or now - self.lastAuto > 0.4 then
 			self.lastAuto = now
-			self:AddCast(key, name, class, nil, 0, spellName, now, 0, 4)
+			self:AddCast(key, name, class, nil, 0, spellName, now, 0, 4, dstName)
 		end
 	end
 	Each(self, function(seg, i)
@@ -497,10 +506,17 @@ end
 -- Виды (log.k): 0 мгновенная, 1 с временем каста, 2 канальная, 3 сорванная, 4 автоатака
 local CAST_LOG_CAP = 1500
 
-local function MergeCast(log, spellName, t, d, ck, id)
+local function MergeCast(log, spellName, t, d, ck, id, tgt, sure)
 	for i = log.n, max(1, log.n - 6), -1 do
 		if log.nm[i] == spellName then
 			local T, D = log.t[i], log.d[i]
+			if tgt and math.abs(t - T) < 1.0 then
+				if not log.tg then log.tg = {} end
+				if not log.ts then log.ts = {} end
+				-- цель из боевого лога точная и заменяет предположение по событиям клиента
+				if sure then log.tg[i] = tgt; log.ts[i] = true
+				elseif not log.tg[i] then log.tg[i] = tgt end
+			end
 			if id and id > 0 and (log.id[i] or 0) == 0 then log.id[i] = id end
 			if math.abs(t - T) < 0.35 then
 				-- тот же каст (то же начало)
@@ -518,7 +534,10 @@ local function MergeCast(log, spellName, t, d, ck, id)
 	return false
 end
 
-function SM:AddCast(key, name, class, petName, spellId, spellName, when, dur, ck)
+function SM:AddCast(key, name, class, petName, spellId, spellName, when, dur, ck, tgt, sure)
+	if tgt == "" or tgt == "nil" or tgt == "?" then tgt = nil end
+	-- в боевом логе у «благотворных» способностей без цели (самобаффы) цели нет: это сам персонаж
+	if not tgt and sure and key == playerGUID and IsHelpfulSpell and IsHelpfulSpell(spellName) then tgt = name end
 	local skey = petName and (petName .. ": " .. spellName) or spellName
 	local now = when or GetTime()
 	dur, ck = dur or 0, ck or 0
@@ -526,7 +545,7 @@ function SM:AddCast(key, name, class, petName, spellId, spellName, when, dur, ck
 	if cur then
 		local all = cur.castLog
 		local log = all and all[key]
-		if log and log.nm and MergeCast(log, skey, now - cur.start, dur, ck, spellId) then return end
+		if log and log.nm and MergeCast(log, skey, now - cur.start, dur, ck, spellId, tgt, sure) then return end
 	end
 	local counted = (ck ~= 3 and ck ~= 4)
 	Each(self, function(seg, i)
@@ -550,6 +569,14 @@ function SM:AddCast(key, name, class, petName, spellId, spellName, when, dur, ck
 				log.d[log.n] = dur
 				log.k[log.n] = ck
 				log.nm[log.n] = skey
+				if tgt then
+					if not log.tg then log.tg = {} end
+					log.tg[log.n] = tgt
+					if sure then
+						if not log.ts then log.ts = {} end
+						log.ts[log.n] = true
+					end
+				end
 			end
 		end
 	end)
@@ -583,20 +610,22 @@ function SM:UnitCastEvent(event, unit, spellName, a4, a5)
 	local class = select(2, UnitClass("player"))
 	local pname = UnitName("player")
 	local pc = self.pcast
-	local function log(t0, dur, ck, id)
+	local function log(t0, dur, ck, id, tgt)
+		tgt = tgt or UnitName("target")
+		if IsHelpfulSpell and IsHelpfulSpell(spellName) and (not tgt or UnitCanAttack("player", "target")) then tgt = pname end
 		if not self.inCombat then
 			local pcs = self.preCasts
 			if not pcs then pcs = {}; self.preCasts = pcs end
-			pcs[#pcs + 1] = { t0, playerGUID, pname, class, nil, id or sid or 0, spellName, dur, ck }
+			pcs[#pcs + 1] = { t0, playerGUID, pname, class, nil, id or sid or 0, spellName, dur, ck, tgt }
 			if #pcs > 40 then table.remove(pcs, 1) end
 			return
 		end
-		self:AddCast(playerGUID, pname, class, nil, id or sid or 0, spellName, t0, dur, ck)
+		self:AddCast(playerGUID, pname, class, nil, id or sid or 0, spellName, t0, dur, ck, tgt)
 	end
 	if event == "UNIT_SPELLCAST_START" then
 		local _, _, _, _, st, en
 		if UnitCastingInfo then _, _, _, _, st, en = UnitCastingInfo("player") end
-		self.pcast = { name = spellName, t0 = (st and st / 1000) or now, kind = 1, dur = (st and en) and (en - st) / 1000 or 0 }
+		self.pcast = { name = spellName, t0 = (st and st / 1000) or now, kind = 1, dur = (st and en) and (en - st) / 1000 or 0, tgt = UnitName("target") }
 	elseif event == "UNIT_SPELLCAST_CHANNEL_START" then
 		local _, _, _, _, st, en
 		if UnitChannelInfo then _, _, _, _, st, en = UnitChannelInfo("player") end
@@ -606,7 +635,7 @@ function SM:UnitCastEvent(event, unit, spellName, a4, a5)
 		log(t0, dur, 2)
 	elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
 		if pc and pc.kind == 1 and pc.name == spellName then
-			log(pc.t0, max(now - pc.t0, 0), 1)
+			log(pc.t0, max(now - pc.t0, 0), 1, nil, pc.tgt)
 			self.pcast = nil
 		elseif not (pc and pc.kind == 2 and pc.name == spellName) then
 			log(now, 0, 0)
@@ -618,7 +647,7 @@ function SM:UnitCastEvent(event, unit, spellName, a4, a5)
 		end
 	elseif event == "UNIT_SPELLCAST_STOP" or event == "UNIT_SPELLCAST_INTERRUPTED" or event == "UNIT_SPELLCAST_FAILED" then
 		if pc and pc.kind == 1 and pc.name == spellName then
-			if now - pc.t0 > 0.25 then log(pc.t0, now - pc.t0, 3) end
+			if now - pc.t0 > 0.25 then log(pc.t0, now - pc.t0, 3, nil, pc.tgt) end
 			self.pcast = nil
 		end
 	end
@@ -798,15 +827,17 @@ function SM:StartCombat()
 	local prev = self.current
 	if prev then tinsert(self.history, 1, prev) end
 	self.fightCount = self.fightCount + 1
+	self.cleared = false
 	local seg = NewSegment("", false)
 	seg.live = true
 	seg.number = self.fightCount
 	self.current = seg
+	self:TrimHistory()
 	self.lastActivity = GetTime()
 	if self.preCasts then
 		local t0 = GetTime()
 		for _, e in ipairs(self.preCasts) do
-			if t0 - e[1] <= 2.5 then self:AddCast(e[2], e[3], e[4], e[5], e[6], e[7], e[1], e[8], e[9]) end
+			if t0 - e[1] <= 2.5 then self:AddCast(e[2], e[3], e[4], e[5], e[6], e[7], e[1], e[8], e[9], e[10], e[11]) end
 		end
 		self.preCasts = nil
 	end
@@ -849,7 +880,7 @@ function SM:EndCombat()
 		local top = TopTarget(seg)
 		seg.name = seg.boss or top or ""
 		self.overall.duration = self.overall.duration + seg.duration
-		while #self.history > self.db.maxSegments do tremove(self.history) end
+		self:TrimHistory()
 	end
 	self.dirty = true
 	if self.ValidateViews then self:ValidateViews() end
@@ -1166,11 +1197,11 @@ function SM.OnCLEU(timestamp, event, srcGUID, srcName, srcFlags, dstGUID, dstNam
 			-- открывающий каст приходит раньше первого урона: запоминаем и добавим в бой при его старте
 			local pc = self.preCasts
 			if not pc then pc = {}; self.preCasts = pc end
-			pc[#pc + 1] = { t0, key, name, class, petName, a1 or 0, a2, dur, ck }
+			pc[#pc + 1] = { t0, key, name, class, petName, a1 or 0, a2, dur, ck, dstName, true }
 			if #pc > 40 then table.remove(pc, 1) end
 			return
 		end
-		self:AddCast(key, name, class, petName, a1 or 0, a2, t0, dur, ck)
+		self:AddCast(key, name, class, petName, a1 or 0, a2, t0, dur, ck, dstName, true)
 		if SM.COOLDOWN_NAMES[a2] then self:AddUtility("cooldowns", "cdSpells", key, name, class, a2, a1) end
 
 	elseif kind == 18 then
@@ -1211,7 +1242,6 @@ local function Sanitize(seg)
 end
 
 function SM:SaveData()
-	if not self.db.saveHistory then self.db.data = nil; return end
 	if self.inCombat and self.current then
 		self.current.duration = max((self.lastActivity or GetTime()) - self.current.start, 0)
 	end
@@ -1220,7 +1250,7 @@ end
 
 function SM:LoadData()
 	local d = self.db.data
-	if not (self.db.saveHistory and type(d) == "table" and type(d.overall) == "table") then return 0 end
+	if not (type(d) == "table" and type(d.overall) == "table") then return 0 end
 	self.overall = d.overall
 	self.overall.isOverall = true
 	Sanitize(self.overall)
@@ -1229,6 +1259,8 @@ function SM:LoadData()
 	self.history = d.history or {}
 	for _, h in ipairs(self.history) do Sanitize(h) end
 	self.fightCount = d.fightCount or #self.history
+	self.cleared = (self.current == nil)
+	self:TrimHistory()
 	self.db.data = nil
 	return #self.history + (self.current and 1 or 0)
 end
